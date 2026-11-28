@@ -1,0 +1,3 @@
+# The Gradle wrapper scripts each need one kind of line ending, whatever the machine checking them out.
+*.bat text eol=crlf
+/android/gradlew text eol=lf
