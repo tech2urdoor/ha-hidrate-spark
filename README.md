@@ -85,6 +85,11 @@ in the options.
 
 ### With HACS
 
+Open HACS (called **Marketplace** in newer versions of Home Assistant), search for
+**HidrateSpark Bottle**, download it, and restart Home Assistant.
+
+If it isn't listed, add it as a custom repository instead:
+
 [![Open your Home Assistant instance and add this repository to HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=tech2urdoor&repository=ha-hidrate-spark&category=integration)
 
 Or by hand:
@@ -103,24 +108,16 @@ restart.
 1. Close the Hidrate app if you have it, or the bottle won't be free.
 2. Once Home Assistant hears the bottle, it should offer it under **Settings → Devices & services**.
    If it doesn't, choose **Add integration** and search for HidrateSpark.
-3. Enter your bottle's size when it asks. If you run [Bermuda](https://github.com/agittins/bermuda),
-   there's also a tick box to have Bermuda track which room the bottle is in. See below.
+3. Enter your bottle's size when it asks.
 4. Press **Sync now**, then check that `Last sync` updates.
 
 ### Bermuda
 
-If the [Bermuda](https://github.com/agittins/bermuda) integration is installed and running, setup
-offers **Track which room it's in with Bermuda**, off unless you tick it. Ticked, it adds the bottle
-to the devices picked in Bermuda's **Select Devices** setting, alongside whatever's there already,
-by going through that setting the way you would. Bermuda then shows the bottle under the name it
-advertises, starting `h2o`, which you can rename on its device page. Nothing is written to the
-bottle for this.
-
-Bermuda's settings aren't meant to be changed by other integrations, so if anything about them is
-unexpected, setup changes nothing in Bermuda, tells you how to add the bottle yourself, and carries
-on. Bermuda can only pick a device it has already heard, so if the bottle is new to it, that's the
-likely reason. **Untested on a real setup:** the automatic path has only run in tests, against
-the flow seen in Bermuda's own settings. Adding a bottle by hand in Bermuda works.
+The [Bermuda](https://github.com/agittins/bermuda) integration can say which room the bottle is
+in. To have it track the bottle, open Bermuda's **Configure**, choose **Select Devices**, and add
+the bottle. It's listed under the name it advertises, starting `h2o`, which you can rename on its
+device page. Bermuda only lists devices it has already heard, so if the bottle isn't there yet,
+wait a minute and look again. This integration never changes Bermuda's settings itself.
 
 Bermuda puts what it knows on a device of its own, apart from the bottle. So wherever Bermuda is
 set up, the bottle's device also gets a **Room** sensor that repeats Bermuda's `Area` sensor for

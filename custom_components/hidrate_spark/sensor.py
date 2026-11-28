@@ -24,7 +24,7 @@ from homeassistant.core import Event, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 
-from . import bermuda, protocol
+from . import protocol
 from .coordinator import HidrateCoordinator
 from .entity import HidrateEntity
 from .sip_log import Refill
@@ -167,14 +167,26 @@ SENSORS = (
 
 
 ROOM = SensorEntityDescription(key="room", name="Room", icon="mdi:map-marker-radius")
+# Bermuda (https://github.com/agittins/bermuda) is a separate integration. The Room sensor only reads its Area sensor and
+# never changes anything of Bermuda's: which devices it tracks is the user's choice, made in Bermuda's own settings.
+BERMUDA = "bermuda"
 # What Bermuda's Area sensor says when it has no room to give.
 NO_ROOM = frozenset({STATE_UNKNOWN, STATE_UNAVAILABLE, "", "none", "not_home", "away"})
+
+
+def _bermuda_area(hass, address: str) -> str | None:
+    """Bermuda's Area sensor for this bottle, if Bermuda tracks it.
+
+    Bermuda gives a tracked device its own device in Home Assistant, with an Area sensor whose unique id is
+    the Bluetooth address in lower case. Seen on Bermuda 0.8.7.
+    """
+    return er.async_get(hass).async_get_entity_id("sensor", BERMUDA, address.lower())
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
     coordinator: HidrateCoordinator = entry.runtime_data
     async_add_entities(HidrateSensor(coordinator, description) for description in SENSORS)
-    if bermuda.installed(hass):
+    if hass.config_entries.async_entries(BERMUDA):  # set up at all, loaded or not
         async_add_entities([RoomSensor(coordinator, ROOM)])
 
 
@@ -215,14 +227,14 @@ class RoomSensor(HidrateEntity, SensorEntity):
 
     @callback
     def _registry_changed(self, _event: Event) -> None:
-        if bermuda.area_entity_id(self.hass, self.coordinator.address) != self._source:
+        if _bermuda_area(self.hass, self.coordinator.address) != self._source:
             self._follow()
             self.async_write_ha_state()
 
     @callback
     def _follow(self) -> None:
         self._stop_following()
-        self._source = bermuda.area_entity_id(self.hass, self.coordinator.address)
+        self._source = _bermuda_area(self.hass, self.coordinator.address)
         if self._source is not None:
             self._unfollow = async_track_state_change_event(self.hass, [self._source], self._source_changed)
 
