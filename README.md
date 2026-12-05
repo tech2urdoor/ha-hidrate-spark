@@ -219,6 +219,20 @@ To find your firmware version, run the probe below. You don't need to read any s
 no sips and writes nothing. Its output removes your serial number and Bluetooth addresses, so it's
 safe to paste into an issue. If you have more than one bottle, choose which one.
 
+## Diagnostics for a bug report
+
+The probe connects to the bottle. Diagnostics don't: they show what Home Assistant already knows,
+so they work even when the bottle won't connect. To download them, go to **Settings → Devices &
+services → HidrateSpark Bottle**. Open the bottle's **⋮** menu and choose **Download diagnostics**.
+Attach the file to your [issue](https://github.com/tech2urdoor/ha-hidrate-spark/issues).
+
+The file holds the integration's version, your options, the firmware, battery and charging state,
+the last sync and its error, how strongly the bottle was last heard, and a summary of the sips:
+how many are held, the newest one and today's total. It leaves out the bottle's Bluetooth address,
+serial number and name, your names for the bottle, the phone relay's webhook, the proxy that heard
+it and the room it was in. Addresses are also removed from inside error messages. Look through the
+file before you attach it.
+
 ## Privacy
 
 Everything stays on your Home Assistant. This integration talks to no server, needs no account and
