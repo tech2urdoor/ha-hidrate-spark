@@ -28,7 +28,7 @@ BUTTONS = (
         name="Sync now",
         icon="mdi:sync",
         entity_category=EntityCategory.DIAGNOSTIC,
-        press_fn=lambda c: c.async_sync(),
+        press_fn=lambda c: c.async_sync_now(),
     ),
     # These only remember a reading in Home Assistant, so a stray press is put right by pressing again.
     HidrateButtonDescription(

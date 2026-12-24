@@ -77,7 +77,7 @@ class HidrateCoordinator:
         # Looked up at each sip, so a change of Home Assistant's time zone is followed without a reload.
         self.log = SipLog(lambda: dt_util.DEFAULT_TIME_ZONE)
         self.battery: int | None = None
-        # One of protocol.CHARGE_STATES, as of the last sync that could read it.
+        # One of protocol.CHARGE_STATES, as of the last sync. None when that sync couldn't read it.
         self.charge: str | None = None
         self.last_charged: datetime | None = None
         self.firmware: str | None = None
@@ -89,13 +89,16 @@ class HidrateCoordinator:
         self.mark_full: int | None = None
         self.last_sync: datetime | None = None
         self.last_error: str | None = None
+        # The firmware on which this bottle has said it had no sips. Another may only stay quiet.
+        self.says_when_empty: str | None = None
         self._store: Store[dict[str, Any]] = Store(
             hass, 1, f"{DOMAIN}.{self.address.replace(':', '').lower()}"
         )
         self._lock = asyncio.Lock()
         self._listeners: list[CALLBACK_TYPE] = []
         self._last_attempt: float | None = None
-        self._succeeded = False
+        # None until one has been tried.
+        self._succeeded: bool | None = None
         self._unsupported = False
         self._closed = False
 
@@ -166,6 +169,7 @@ class HidrateCoordinator:
         self.weight = data.get("weight")
         self.mark_empty = data.get("mark_empty")
         self.mark_full = data.get("mark_full")
+        self.says_when_empty = data.get("says_when_empty")
         if stamp := data.get("weight_at"):
             self.weight_at = datetime.fromisoformat(stamp)
         if stamp := data.get("last_charged"):
@@ -185,6 +189,7 @@ class HidrateCoordinator:
             "weight_at": self.weight_at.isoformat() if self.weight_at else None,
             "mark_empty": self.mark_empty,
             "mark_full": self.mark_full,
+            "says_when_empty": self.says_when_empty,
             "last_sync": self.last_sync.isoformat() if self.last_sync else None,
             "last_charged": self.last_charged.isoformat() if self.last_charged else None,
         }
@@ -366,25 +371,27 @@ class HidrateCoordinator:
                 self._record_failure(err)
             except (*CONNECTION_ERRORS, ValueError) as err:
                 self._record_failure(err)
+            except Exception as err:  # noqa: BLE001 - whatever it was, the bottle wasn't read, and that has to show
+                self._record_failure(err, unexpected=True)
             else:
                 self._unsupported = False
                 self.firmware = result.firmware.raw
                 self.serial = result.serial
-                if result.battery is not None:
-                    self.battery = result.battery
-                if result.charge is not None:
-                    self.charge = result.charge
-                    if result.charge in protocol.ON_CHARGER:
-                        self.last_charged = dt_util.utcnow()
+                self._set_power(result.battery, result.charge)
                 if result.weight is not None:
                     self.weight = result.weight
                     self.weight_at = dt_util.utcnow()
-                self.last_sync = dt_util.utcnow()
-                self.last_error = None
-                self._succeeded = True
                 self._update_device()
+                if self._answered(result):
+                    self._record_success()
+                else:
+                    self._record_failure(TimeoutError("It didn't answer when asked for its sips"))
                 _LOGGER.debug(
-                    "Synced: %s sips read, battery %s, %s", result.packets, result.battery, result.charge
+                    "Read %s sips%s, battery %s, %s",
+                    result.packets,
+                    " and was told there were no more" if result.said_empty else "",
+                    result.battery,
+                    result.charge,
                 )
             finally:
                 self.log.prune(dt_util.utcnow())
@@ -392,6 +399,34 @@ class HidrateCoordinator:
             self._notify()
             if took_any:
                 _LOGGER.debug("New sips, today now %.0f mL", self.total_today())
+
+    async def async_sync_now(self) -> None:
+        """For the button: whoever pressed it should see why it didn't work."""
+        await self.async_sync()
+        if self._closed:
+            raise Unloading("The integration is reloading, so try again shortly")
+        if self.last_error is not None:
+            raise HomeAssistantError(f"Couldn't sync the bottle: {self.last_error}")
+
+    def _answered(self, result: session.SyncResult) -> bool:
+        """Whether the bottle answered when asked for its sips, as far as can be told.
+
+        With none to hand over, one bottle says so and another may only stay quiet. So quiet counts as no
+        answer once this bottle, on the firmware it has now, has been heard to say so.
+        """
+        if result.packets:
+            return True
+        if result.said_empty:
+            self.says_when_empty = result.firmware.raw
+            return True
+        return self.says_when_empty != result.firmware.raw
+
+    def _set_power(self, battery: int | None, charge: str | None) -> None:
+        """None is a read that failed. The last value would pass for a fresh one, so it isn't kept."""
+        self.battery = battery
+        self.charge = charge
+        if charge in protocol.ON_CHARGER:
+            self.last_charged = dt_util.utcnow()
 
     def _take(self, packet: protocol.Packet, received: float, keep_raw: bool) -> bool:
         """Saves one record. False for a refill or a repeat of one already held."""
@@ -440,16 +475,8 @@ class HidrateCoordinator:
                     self._last_attempt = time.monotonic()
                     self._unsupported = False
                     self.firmware = firmware.raw
-                    if battery is not None:
-                        self.battery = battery
-                    charge = protocol.charge_state(status) if status else None
-                    if charge is not None:
-                        self.charge = charge
-                        if charge in protocol.ON_CHARGER:
-                            self.last_charged = dt_util.utcnow()
-                    self.last_sync = dt_util.utcnow()
-                    self.last_error = None
-                    self._succeeded = True
+                    self._set_power(battery, protocol.charge_state(status) if status else None)
+                    self._record_success()
                     self._update_device()
             finally:
                 self.log.prune(dt_util.utcnow())
@@ -462,10 +489,17 @@ class HidrateCoordinator:
                 glow, firmware, self.size_ml, self.total_today(), self._now_seconds()
             )
 
-    def _record_failure(self, err: Exception) -> None:
+    def _record_success(self) -> None:
+        self.last_sync = dt_util.utcnow()
+        self.last_error = None
+        self._succeeded = True
+
+    def _record_failure(self, err: Exception, *, unexpected: bool = False) -> None:
+        """Logged once until a sync works again. One nobody expected comes with where it happened."""
+        text = str(err) or type(err).__name__
         if self._succeeded or self.last_error is None:
-            _LOGGER.warning("Couldn't sync the bottle: %s", err)
-        self.last_error = str(err) or type(err).__name__
+            _LOGGER.warning("Couldn't sync the bottle: %s", text, exc_info=err if unexpected else None)
+        self.last_error = text
         self._succeeded = False
 
     def _now_seconds(self) -> int:

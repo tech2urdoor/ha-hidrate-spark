@@ -80,6 +80,8 @@ class SyncResult:
     packets: int
     weight: int | None = None
     charge: str | None = None
+    # The bottle said it had nothing left. False with no packets is a bottle that didn't answer at all.
+    said_empty: bool = False
 
 
 async def read_firmware(client: Any) -> Firmware:
@@ -95,17 +97,19 @@ async def read_sips(
     idle_seconds: float = IDLE_SECONDS,
     limit_seconds: float = READ_LIMIT_SECONDS,
     clock: Callable[[], float] = time.time,
-) -> int:
+) -> tuple[int, bool]:
     """Take the sips off the bottle.
 
     Reads look one-shot, so each sip goes to on_sip the moment it arrives: a dropped connection
-    must not lose the ones already handed over. Returns how many sips arrived.
+    must not lose the ones already handed over. Returns how many sips arrived, and whether the bottle
+    said there was nothing left. A bottle that never answered gives (0, False), which isn't "no sips".
     """
     command = bytes((history_command(firmware),))
     queue: asyncio.Queue[tuple[float, bytes]] = asyncio.Queue()
     loop = asyncio.get_running_loop()
     deadline = loop.time() + limit_seconds
     count = 0
+    said_empty = False
 
     def _notified(_sender: Any, data: bytearray) -> None:
         queue.put_nowait((clock(), bytes(data)))
@@ -124,6 +128,7 @@ async def read_sips(
             packet = parse_packet(data)
             if not packet.complete or is_empty(packet, size_ml):
                 if packet.remaining == 0:
+                    said_empty = bool(data)
                     break
                 await client.write_gatt_char(SIPS, command)
                 continue
@@ -137,7 +142,7 @@ async def read_sips(
             await client.stop_notify(SIPS)
         except Exception:  # noqa: BLE001 - the link may already be gone, and the sips are safe
             pass
-    return count
+    return count, said_empty
 
 
 async def _read_battery(client: Any) -> int | None:
@@ -198,7 +203,7 @@ async def sync(
     if on_firmware is not None:
         on_firmware(firmware)
 
-    packets = await read_sips(
+    packets, said_empty = await read_sips(
         client, firmware, size_ml, on_sip, idle_seconds=idle_seconds, clock=clock
     )
     serial = known_serial or await _read_serial(client)
@@ -208,7 +213,7 @@ async def sync(
     if glow is not None:
         for uuid, payload in reminder_writes(glow, firmware, size_ml, total_today(), now_seconds()):
             await client.write_gatt_char(uuid, payload)
-    return SyncResult(firmware, serial, battery, packets, weight, charge)
+    return SyncResult(firmware, serial, battery, packets, weight, charge, said_empty)
 
 
 async def set_colour(client: Any, colour: str) -> None:

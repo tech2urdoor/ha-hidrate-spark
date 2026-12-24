@@ -39,6 +39,10 @@ def sip_packet(remaining=0, seconds=30, low=100, high=500, start=400, stop=300, 
     return struct.pack("<BxHiHHHH", remaining, unused, seconds, low, high, start, stop)
 
 
+# What a bottle with nothing to hand over can send.
+EMPTY = sip_packet(0, seconds=0, start=300, stop=300, unused=0)
+
+
 class FirmwareTest(unittest.TestCase):
     def test_parses_major_and_minor(self):
         self.assertEqual((NORDIC.major, NORDIC.minor, NORDIC.raw), (85, 3, "85.3"))
@@ -258,7 +262,7 @@ class FakeClient:
 
 def read(client, firmware=NORDIC, size=621):
     got = []
-    count = asyncio.run(
+    count, _ = asyncio.run(
         s.read_sips(client, firmware, size, lambda pk, at: got.append((pk, at)),
                     idle_seconds=0.01, clock=lambda: 1000.0)
     )
@@ -386,6 +390,22 @@ class SyncTest(unittest.TestCase):
         client = FakeClient()
         client.reads[p.BATTERY_LEVEL] = bytes((200,))
         self.assertIsNone(self.run_sync(client)[0].battery)
+
+    def test_an_empty_bottle_that_says_so(self):
+        result, sips = self.run_sync(FakeClient(notifications=[EMPTY]))
+        self.assertEqual((result.packets, result.said_empty, sips), (0, True, []))
+
+    def test_a_bottle_that_never_answers_isnt_reported_as_empty(self):
+        result, _ = self.run_sync(FakeClient())
+        self.assertEqual((result.packets, result.said_empty), (0, False))
+
+    def test_a_last_sip_followed_by_nothing_left(self):
+        result, sips = self.run_sync(FakeClient(notifications=[sip_packet(1), EMPTY]))
+        self.assertEqual((result.packets, result.said_empty, len(sips)), (1, True, 1))
+
+    def test_a_notification_with_nothing_in_it_says_nothing(self):
+        result, _ = self.run_sync(FakeClient(notifications=[b""]))
+        self.assertEqual((result.packets, result.said_empty), (0, False))
 
 
 class ChargeTest(unittest.TestCase):

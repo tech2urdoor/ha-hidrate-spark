@@ -79,6 +79,17 @@ def _heard(hass: HomeAssistant, address: str) -> tuple[dict[str, Any], list[str 
     )
 
 
+def _proxies(hass: HomeAssistant) -> list[str] | None:
+    """Every proxy's address and name. None before Home Assistant 2025.10, which can't list them."""
+    if not hasattr(bluetooth, "async_current_scanners"):
+        return None
+    return [
+        text
+        for scanner in bluetooth.async_current_scanners(hass)
+        for text in (scanner.source, scanner.name, scanner.name.partition(" (")[0])
+    ]
+
+
 def _sips(coordinator: HidrateCoordinator) -> dict[str, Any]:
     log = coordinator.log
     last = log.last
@@ -113,6 +124,8 @@ def _bottle(coordinator: HidrateCoordinator) -> dict[str, Any]:
         "last_sync": _iso(coordinator.last_sync),
         "last_error": coordinator.last_error,
         "last_sync_worked": coordinator._succeeded,
+        "says_when_empty": coordinator.says_when_empty is not None
+        and coordinator.says_when_empty == coordinator.firmware,
         "unsupported_firmware": coordinator._unsupported,
         "seconds_since_last_attempt": since_attempt,
         "sync_due": coordinator._due(),
@@ -125,15 +138,14 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
     coordinator: HidrateCoordinator = entry.runtime_data
     integration = await async_get_integration(hass, DOMAIN)
     heard, heard_texts = _heard(hass, coordinator.address)
+    bottle = _bottle(coordinator)
     # An error can quote a proxy that isn't the one hearing the bottle now, and a proxy's name is whatever its
     # owner called it, so no pattern finds it: every proxy Home Assistant knows is hidden.
-    proxies = [
-        text
-        for scanner in bluetooth.async_current_scanners(hass)
-        for text in (scanner.source, scanner.name, scanner.name.partition(" (")[0])
-    ]
+    proxies = _proxies(hass)
+    if proxies is None and bottle["last_error"] is not None:
+        bottle["last_error"] = "Left out, because before Home Assistant 2025.10 a proxy's name in it can't be hidden"
     private = session.private_values(
-        coordinator.serial, entry.title, *heard_texts, *proxies, address=coordinator.address
+        coordinator.serial, entry.title, *heard_texts, *(proxies or ()), address=coordinator.address
     )
     diag = {
         "integration_version": str(integration.version) if integration.version else None,
@@ -144,7 +156,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
             "phone_relay_address_made": bool(entry.data.get(CONF_WEBHOOK_ID)),
         },
         "bluetooth": heard,
-        "bottle": _bottle(coordinator),
+        "bottle": bottle,
         "sips": _sips(coordinator),
     }
     return _scrub(async_redact_data(diag, TO_REDACT), private)

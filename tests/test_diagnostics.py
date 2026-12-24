@@ -78,7 +78,8 @@ class DiagnosticsTest(unittest.TestCase):
             ("async_scanner_count", 2),
             ("async_current_scanners", []),
         ):
-            patcher = mock.patch.object(diagnostics.bluetooth, name, return_value=value)
+            # Created where it's missing: Home Assistant can only list its scanners from 2025.10.
+            patcher = mock.patch.object(diagnostics.bluetooth, name, return_value=value, create=True)
             patcher.start()
             self.addCleanup(patcher.stop)
         patcher = mock.patch.object(
@@ -166,7 +167,32 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertIsNone(diag["sips"]["newest"])
         self.assertFalse(diag["bottle"]["has_serial"])
         self.assertTrue(diag["bottle"]["sync_due"])
+        self.assertIsNone(diag["bottle"]["last_sync_worked"])  # none has been tried, which isn't one that failed
         json.dumps(diag)
+
+    def test_an_error_is_held_back_where_the_proxies_cant_be_listed(self):
+        """Home Assistant before 2025.10 has no async_current_scanners, so a proxy's name couldn't be hidden."""
+        fakes = {
+            name: getattr(diagnostics.bluetooth, name)
+            for name in ("async_last_service_info", "async_scanner_by_source", "async_scanner_count")
+        }
+        with (
+            mock.patch.object(diagnostics, "bluetooth", SimpleNamespace(**fakes)),
+            mock.patch.object(diagnostics.bluetooth, "async_last_service_info", return_value=None),
+        ):
+            diag = self.entry_diagnostics()
+        self.assert_nothing_private(diag)
+        self.assertNotIn("le-connection-abort", json.dumps(diag))
+        self.assertIn("2025.10", diag["bottle"]["last_error"])
+
+    def test_no_error_is_still_no_error_there(self):
+        self.coordinator.last_error = None
+        fakes = {
+            name: getattr(diagnostics.bluetooth, name)
+            for name in ("async_last_service_info", "async_scanner_by_source", "async_scanner_count")
+        }
+        with mock.patch.object(diagnostics, "bluetooth", SimpleNamespace(**fakes)):
+            self.assertIsNone(self.entry_diagnostics()["bottle"]["last_error"])
 
 
 if __name__ == "__main__":

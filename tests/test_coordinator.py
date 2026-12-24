@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import custom_components.hidrate_spark as integration  # noqa: E402
 from custom_components.hidrate_spark import binary_sensor as binary_sensor_platform  # noqa: E402
+from custom_components.hidrate_spark import button as button_platform  # noqa: E402
 from custom_components.hidrate_spark import config_flow  # noqa: E402
 from custom_components.hidrate_spark import coordinator as module  # noqa: E402
 from custom_components.hidrate_spark import number as number_platform  # noqa: E402
@@ -298,10 +299,17 @@ class ChargingTest(Base):
         _, state = self.entities()
         self.assertEqual(state.options, list(module.protocol.CHARGE_STATES))
 
-    def test_an_unreadable_status_keeps_the_last_one(self):
+    def test_an_unreadable_status_is_unknown_rather_than_the_last_one(self):
         self.sync_reading("charging")
         self.sync_reading(None)
-        self.assertEqual(self.coordinator.charge, "charging")
+        self.assertIsNone(self.coordinator.charge)
+
+    def test_a_status_that_stops_reading_doesnt_keep_the_short_interval(self):
+        self.sync_reading("charging")
+        self.sync_reading(None)
+        self.coordinator.last_charged -= timedelta(seconds=CHARGER_GRACE_SECONDS)
+        self.last_attempt(CHARGER_SYNC_SECONDS + 1)
+        self.assertFalse(self.coordinator._due())
 
     def test_it_survives_a_restart(self):
         self.sync_reading("charged")
@@ -366,6 +374,130 @@ class ChargingTest(Base):
         self.coordinator.last_charged -= timedelta(seconds=CHARGER_GRACE_SECONDS + 1)
         self.last_attempt(CHARGER_SYNC_SECONDS + 1)
         self.assertFalse(self.coordinator._due())
+
+
+class FailedReadTest(Base):
+    """A read that failed mustn't pass for good data, or a bottle that has stopped answering looks fine."""
+
+    def setUp(self):
+        super().setUp()
+        self.coordinator._store.async_save = mock.AsyncMock()
+        self.coordinator._update_device = mock.Mock()
+
+    def sync(self, *, packets=0, said_empty=False, battery=77, charge="not_charging", firmware=b"90.11"):
+        result = module.session.SyncResult(
+            module.protocol.Firmware.parse(firmware), "S", battery, packets, None, charge, said_empty
+        )
+        with mock.patch.object(self.coordinator, "_session", mock.AsyncMock(return_value=result)):
+            asyncio.run(self.coordinator.async_sync())
+
+    def assert_failed(self):
+        self.assertFalse(self.coordinator._succeeded)
+        self.assertIn("didn't answer", self.coordinator.last_error)
+
+    def assert_worked(self):
+        self.assertTrue(self.coordinator._succeeded)
+        self.assertIsNone(self.coordinator.last_error)
+
+    def test_quiet_from_a_bottle_that_says_when_its_empty_is_a_failed_read(self):
+        self.sync(said_empty=True)
+        self.assert_worked()
+        synced = self.coordinator.last_sync
+        with self.assertLogs(module._LOGGER, "WARNING"):
+            self.sync(battery=60)
+        self.assert_failed()
+        self.assertEqual(self.coordinator.last_sync, synced)
+
+    def test_what_it_did_answer_is_kept(self):
+        self.sync(said_empty=True)
+        self.sync(battery=60, charge="charging")
+        self.assert_failed()
+        self.assertEqual((self.coordinator.battery, self.coordinator.charge), (60, "charging"))
+        self.assertIsNotNone(self.coordinator.last_charged)
+
+    def test_the_next_answer_clears_it(self):
+        self.sync(said_empty=True)
+        self.sync()
+        self.sync(packets=1)
+        self.assert_worked()
+
+    def test_quiet_is_all_an_empty_bottle_may_say(self):
+        self.sync()
+        self.assert_worked()
+        self.sync(packets=2, said_empty=True)
+        self.sync()
+        self.assert_worked()
+
+    def test_another_firmware_may_answer_differently(self):
+        self.sync(said_empty=True)
+        self.sync(firmware=b"90.12")
+        self.assert_worked()
+
+    def test_how_it_answers_survives_a_restart(self):
+        self.sync(said_empty=True)
+        saved = json.loads(json.dumps(self.coordinator._as_dict()))
+        with mock.patch.object(module, "Store"):
+            self.coordinator = module.HidrateCoordinator(mock.Mock(), self.entry)
+        self.coordinator._store.async_load = mock.AsyncMock(return_value=saved)
+        self.coordinator._store.async_save = mock.AsyncMock()
+        self.coordinator._update_device = mock.Mock()
+        asyncio.run(self.coordinator.async_load())
+        self.sync()
+        self.assert_failed()
+
+    def test_a_battery_reading_that_makes_no_sense_is_unknown(self):
+        self.sync(battery=77)
+        self.sync(battery=None)
+        self.assertIsNone(self.coordinator.battery)
+
+    def test_an_error_nobody_expected_is_recorded_too(self):
+        self.sync()
+        synced = self.coordinator.last_sync
+        with (
+            mock.patch.object(self.coordinator, "_session", mock.AsyncMock(side_effect=IndexError("a surprise"))),
+            self.assertLogs(module._LOGGER, "WARNING") as logged,
+        ):
+            asyncio.run(self.coordinator.async_sync())
+            asyncio.run(self.coordinator.async_sync())
+        self.assertFalse(self.coordinator._succeeded)
+        self.assertEqual(self.coordinator.last_error, "a surprise")
+        self.assertEqual(self.coordinator.last_sync, synced)
+        self.assertEqual(len(logged.records), 1)  # once, with where it came from
+        self.assertIsNotNone(logged.records[0].exc_info)
+
+
+class SyncNowTest(Base):
+    """Someone pressing the button is told when it didn't work."""
+
+    def setUp(self):
+        super().setUp()
+        self.coordinator._store.async_save = mock.AsyncMock()
+        self.coordinator._update_device = mock.Mock()
+
+    def press(self, **session):
+        description = next(b for b in button_platform.BUTTONS if b.key == "sync_now")
+        with mock.patch.object(self.coordinator, "_session", mock.AsyncMock(**session)):
+            asyncio.run(button_platform.HidrateButton(self.coordinator, description).async_press())
+
+    def test_a_failure_says_why(self):
+        with self.assertRaisesRegex(module.HomeAssistantError, "Couldn't sync the bottle: out of range"):
+            self.press(side_effect=module.BleakError("out of range"))
+
+    def test_an_unsupported_bottle_says_so(self):
+        with self.assertRaisesRegex(module.HomeAssistantError, "isn't a kind"):
+            self.press(side_effect=module.session.UnsupportedBottle("Firmware 105.0 isn't a kind it can read"))
+
+    def test_a_good_one_says_nothing_even_after_a_failure(self):
+        self.coordinator.last_error = "an old one"
+        self.press(return_value=module.session.SyncResult(
+            module.protocol.Firmware.parse(b"90.11"), "S", 77, 1, None, "not_charging"
+        ))
+        self.assertIsNone(self.coordinator.last_error)
+
+    def test_while_reloading_it_says_to_try_again(self):
+        asyncio.run(self.coordinator.async_close())
+        with self.assertRaises(module.Unloading):
+            self.press()
 
 
 class UnloadTest(Base):
@@ -752,6 +884,11 @@ class RelayedTest(Base):
         self.assertIsNotNone(coordinator.last_sync)
         self.assertIsNotNone(coordinator.last_charged)
         self.assertFalse(coordinator._due())
+
+    def test_what_the_phone_couldnt_read_is_unknown_rather_than_the_last_one(self):
+        self.relayed([], battery=80, status=bytes.fromhex("80200000"))
+        self.relayed([])
+        self.assertEqual((self.coordinator.battery, self.coordinator.charge), (None, None))
 
     def test_late_records_from_a_phone_no_longer_connected_change_nothing_else(self):
         saved, writes = self.relayed([(record(), time.time() - 3600)], connected=False, battery=80)
