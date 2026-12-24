@@ -20,7 +20,7 @@ from homeassistant.loader import async_get_integration
 
 from . import session
 from .const import CONF_WEBHOOK_ID, DOMAIN
-from .coordinator import HidrateCoordinator
+from .coordinator import HidrateCoordinator, proxy_texts
 
 # Keys whose values never leave, wherever they turn up in the download.
 TO_REDACT = {
@@ -79,17 +79,6 @@ def _heard(hass: HomeAssistant, address: str) -> tuple[dict[str, Any], list[str 
     )
 
 
-def _proxies(hass: HomeAssistant) -> list[str] | None:
-    """Every proxy's address and name. None before Home Assistant 2025.10, which can't list them."""
-    if not hasattr(bluetooth, "async_current_scanners"):
-        return None
-    return [
-        text
-        for scanner in bluetooth.async_current_scanners(hass)
-        for text in (scanner.source, scanner.name, scanner.name.partition(" (")[0])
-    ]
-
-
 def _sips(coordinator: HidrateCoordinator) -> dict[str, Any]:
     log = coordinator.log
     last = log.last
@@ -141,7 +130,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
     bottle = _bottle(coordinator)
     # An error can quote a proxy that isn't the one hearing the bottle now, and a proxy's name is whatever its
     # owner called it, so no pattern finds it: every proxy Home Assistant knows is hidden.
-    proxies = _proxies(hass)
+    proxies = proxy_texts(hass)
     if proxies is None and bottle["last_error"] is not None:
         bottle["last_error"] = "Left out, because before Home Assistant 2025.10 a proxy's name in it can't be hidden"
     private = session.private_values(

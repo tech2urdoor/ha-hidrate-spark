@@ -59,14 +59,18 @@ python3 tests/test_hidrate_spark.py
 Everything that touches bytes lives in `protocol.py`, `session.py` and `sip_log.py`, which don't
 import Home Assistant. Keep it that way, so each byte can be pinned by a test.
 
-CI also imports every module and tests the coordinator against a real Home Assistant, which is what
-notices a name Home Assistant doesn't have. To run those yourself, in a virtual environment:
+CI also imports every module and tests the coordinator and diagnostics against a real Home Assistant,
+which is what notices a name Home Assistant doesn't have. `tests/test_homeassistant.py` goes further: it
+sets the integration up inside Home Assistant and syncs a pretend bottle, and it fails if Home Assistant
+warns that something here is on its way out. To run those yourself, in a virtual environment:
 
 ```bash
-pip install homeassistant
+pip install pytest-homeassistant-custom-component
 python tests/check_imports.py --requirements | pip install -r /dev/stdin
 python tests/check_imports.py
 python tests/test_coordinator.py
+python tests/test_diagnostics.py
+pytest -q
 ```
 
 Some rules hold for every change:

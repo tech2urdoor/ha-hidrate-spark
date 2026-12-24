@@ -172,12 +172,8 @@ class DiagnosticsTest(unittest.TestCase):
 
     def test_an_error_is_held_back_where_the_proxies_cant_be_listed(self):
         """Home Assistant before 2025.10 has no async_current_scanners, so a proxy's name couldn't be hidden."""
-        fakes = {
-            name: getattr(diagnostics.bluetooth, name)
-            for name in ("async_last_service_info", "async_scanner_by_source", "async_scanner_count")
-        }
         with (
-            mock.patch.object(diagnostics, "bluetooth", SimpleNamespace(**fakes)),
+            mock.patch.object(coordinator_module, "bluetooth", SimpleNamespace()),
             mock.patch.object(diagnostics.bluetooth, "async_last_service_info", return_value=None),
         ):
             diag = self.entry_diagnostics()
@@ -187,11 +183,7 @@ class DiagnosticsTest(unittest.TestCase):
 
     def test_no_error_is_still_no_error_there(self):
         self.coordinator.last_error = None
-        fakes = {
-            name: getattr(diagnostics.bluetooth, name)
-            for name in ("async_last_service_info", "async_scanner_by_source", "async_scanner_count")
-        }
-        with mock.patch.object(diagnostics, "bluetooth", SimpleNamespace(**fakes)):
+        with mock.patch.object(coordinator_module, "bluetooth", SimpleNamespace()):
             self.assertIsNone(self.entry_diagnostics()["bottle"]["last_error"])
 
 

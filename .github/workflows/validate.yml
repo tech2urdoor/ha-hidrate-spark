@@ -65,6 +65,22 @@ jobs:
       - name: Diagnostics tests
         run: python tests/test_diagnostics.py
 
+  homeassistant:
+    name: Runs in Home Assistant, with a pretend bottle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Install Home Assistant's test kit and what its bluetooth integration needs
+        run: |
+          pip install pytest-homeassistant-custom-component
+          python tests/check_imports.py --requirements > "$RUNNER_TEMP/requirements.txt"
+          pip install -r "$RUNNER_TEMP/requirements.txt"
+      - name: Set up in Home Assistant and synced
+        run: pytest -q
+
   relay-app:
     name: Phone relay app builds
     runs-on: ubuntu-latest

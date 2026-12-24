@@ -61,6 +61,11 @@ def _size_field() -> dict[Any, Any]:
     return {vol.Required(CONF_SIZE_ML, default=DEFAULTS[CONF_SIZE_ML]): _number(100, 3000, 1, "mL")}
 
 
+def _name(info: BluetoothServiceInfoBleak) -> str:
+    """The bottle pads its name with zeros, and those show as boxes."""
+    return (info.name or "").rstrip("\0")
+
+
 class HidrateConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
@@ -83,7 +88,7 @@ class HidrateConfigFlow(ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(info.address)
         self._abort_if_unique_id_configured()
         self._discovery = info
-        self.context["title_placeholders"] = {"name": info.name}
+        self.context["title_placeholders"] = {"name": _name(info)}
         return await self.async_step_confirm()
 
     async def async_step_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -93,7 +98,7 @@ class HidrateConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="confirm",
             data_schema=vol.Schema(_size_field()),
-            description_placeholders={"name": self._discovery.name},
+            description_placeholders={"name": _name(self._discovery)},
         )
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -103,11 +108,11 @@ class HidrateConfigFlow(ConfigFlow, domain=DOMAIN):
             return self._create(user_input[CONF_ADDRESS], user_input)
         current = self._async_current_ids()
         found = {
-            info.address: f"{info.name} ({info.address})"
+            info.address: f"{_name(info)} ({info.address})"
             for info in async_discovered_service_info(self.hass, connectable=True)
             if SERVICE in info.service_uuids
             and info.address not in current
-            and (info.name or "").startswith("h2o")
+            and _name(info).startswith("h2o")
         }
         if not found:
             return self.async_abort(reason="no_devices_found")

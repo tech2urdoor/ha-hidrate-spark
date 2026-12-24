@@ -62,6 +62,21 @@ def _missing_characteristic(err: BleakError) -> bool:
     return "characteristic" in text and "was not found" in text
 
 
+def proxy_texts(hass: HomeAssistant) -> list[str] | None:
+    """Every Bluetooth proxy's address and name, to keep out of anything made to be shared.
+
+    None before Home Assistant 2025.10, which can't list them.
+    """
+    if not hasattr(bluetooth, "async_current_scanners"):
+        return None
+    # A scanner's name is "<proxy name> (<address>)", and connection errors quote the proxy name.
+    return [
+        text
+        for scanner in bluetooth.async_current_scanners(hass)
+        for text in (scanner.source, scanner.name, scanner.name.partition(" (")[0])
+    ]
+
+
 def _seconds_of_day(value: str) -> int:
     hours, minutes, *seconds = (int(part) for part in value.split(":"))
     return hours * 3600 + minutes * 60 + (seconds[0] if seconds else 0)
@@ -578,7 +593,8 @@ class HidrateCoordinator:
     async def async_probe(self, weight_seconds: float = 0) -> dict[str, Any]:
         """A read-only look at the bottle, safe to paste in public. Takes no sips and writes nothing."""
         info = bluetooth.async_last_service_info(self.hass, self.address, connectable=True)
-        texts = [self.serial]
+        # Every proxy, because an error can quote one that isn't the one hearing the bottle now.
+        texts = [self.serial, *(proxy_texts(self.hass) or ())]
         if info is not None:
             scanner = bluetooth.async_scanner_by_source(self.hass, info.source)
             # A scanner's name is "<proxy name> (<address>)", and connection errors quote the proxy name.

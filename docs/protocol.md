@@ -105,6 +105,12 @@ straight after got nothing. So a sip is gone from the bottle once it's been read
 calibrated, 250 mL poured out by measuring cup read as 235 mL with the right time, and a second sync
 straight after got nothing there too.
 
+*Seen:* on 90.11 a sync that read one sip was over in under two seconds, well inside the ten-second
+wait, so that bottle does say when none are left. What an empty bottle says isn't known for every
+firmware, so this integration notices. Once a bottle has answered a request with nothing but "none
+left", silence from it on the same firmware counts as a failed read. `says_when_empty` in the
+diagnostics tells you whether yours has.
+
 *Seen, calibration:* a second calibration on both bottles changed the empty and full readings stored with the next
 sip. On 53.63 they matched, within a unit, the weight readings taken at the two presses, and 250 mL poured out read as
 249 mL, so its 621 mL size is right to the line. On 90.11 the same pour read as 233 mL with the size at 946, about 7% low
@@ -123,7 +129,7 @@ Little-endian, 16 bytes:
 
 | Bytes | Type | Meaning |
 |---|---|---|
-| 0 | u8 | Sips still on the bottle. A packet shorter than 16 bytes carries only this |
+| 0 | u8 | Sips still on the bottle, counting this one. A packet shorter than 16 bytes carries only this |
 | 1 | u8 | Unused here. On captures from an older bottle it was the sip as a whole percent of the bottle |
 | 2–3 | u16 | Not part of the amount. Only checked for zero, to spot an empty record |
 | 4–7 | i32 | Seconds since the sip. The bottle needs no clock: sip time is now minus this |
@@ -133,7 +139,8 @@ Little-endian, 16 bytes:
 | 14–15 | u16 | Level when the sip stopped |
 
 *Seen:* on 90.11 the notification is 20 bytes: these 16, then four zero bytes. Byte 1 was the sip as
-a whole percent of the bottle, rounded down, and bytes 2–3 held the same number.
+a whole percent of the bottle, rounded down, and bytes 2–3 held the same number. Byte 0 was 1 for the
+only sip on the bottle.
 
 ### Turning a sip into millilitres
 
@@ -246,6 +253,7 @@ three times in a row. An effect in a schedule row hasn't been watched.
 Reports on any of these are very welcome.
 
 - How many sips a bottle holds while it's away from home.
+- Which firmware versions say "none left" when they're asked with no sips on them, and which stay quiet.
 - Whether sips are one-shot on firmware other than 53.63 and 90.11.
 - Whether a bottle that has never been calibrated sends a usable sensor minimum and maximum, and so
   usable amounts. The app offers calibration straight after setup.

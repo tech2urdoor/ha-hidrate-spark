@@ -38,7 +38,13 @@ yours isn't in the table below, [please report it](CONTRIBUTING.md#report-your-b
 | Glow colour | `Glow colour` select with eight colours, disabled by default. Firmware 50 to 59, and 80 to 99. [It changes the bottle's own settings, at your own risk](docs/what-it-writes.md#only-when-you-change-the-glow-colour) |
 
 There's also a `Sync now` button and a `Last sync` sensor, whose `last_error` attribute tells you
-what went wrong if a sync failed. Now and then a connection finds the bottle's services with one
+what went wrong if a sync failed. Pressing `Sync now` puts the same reason on screen. Battery and
+charging show as unknown when the latest sync couldn't read them, never the value from an earlier one.
+
+A bottle with no sips may say so when it's asked, or say nothing at all, depending on its firmware.
+Once yours has said so, silence from it counts as a failed sync, because its sips may still be on it.
+
+Now and then a connection finds the bottle's services with one
 missing, and every connection after reuses that copy and fails with "Characteristic … was not
 found". When that happens the sync clears the copy and tries once more straight away.
 
@@ -75,8 +81,8 @@ in the options.
 
 ## Requirements
 
-- Home Assistant 2025.1 or newer, with the Bluetooth integration set up. It has only been run on
-  2026.10, so older versions are untested. CI imports it against the latest release. The icon needs 2026.3.
+- Home Assistant 2025.1 or newer, with the Bluetooth integration set up. Real bottles have been read on
+  2026.10 and 2026.12. Its tests also pass on 2025.1, where they use a pretend bottle. The icon needs 2026.3.
 - A Bluetooth adapter, or a [Bluetooth proxy](https://esphome.io/components/bluetooth_proxy.html) that
   allows active connections, in range of where the bottle usually sits. A passive-only proxy can't
   read it, because the bottle's adverts carry no readings.

@@ -121,6 +121,9 @@ reached.
 `connected` is false when the records are from an earlier run. They're saved, and nothing else
 changes: no battery reading, no last sync time, no writes.
 
+When `connected` is true, `battery` and `commands` are left out if the phone couldn't read them, and
+Home Assistant then shows that reading as unknown.
+
 A request that can't be used gets status 400 with `{"error": "…"}` and saves nothing. When one
 record is at fault and could never be used, such as one that isn't hex or is dated before the 90
 days of sips Home Assistant keeps, the reply also has `"record"`, its place in the list counting
