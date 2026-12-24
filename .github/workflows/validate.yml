@@ -66,16 +66,27 @@ jobs:
         run: python tests/test_diagnostics.py
 
   homeassistant:
-    name: Runs in Home Assistant, with a pretend bottle
+    name: Runs in Home Assistant (${{ matrix.version }}), with a pretend bottle
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: newest
+            python: "3.14"
+            kit: pytest-homeassistant-custom-component
+          # The oldest one hacs.json allows. A newer pycares leaves a thread behind that this kit counts as a leak.
+          - version: "2025.1.0"
+            python: "3.13"
+            kit: pytest-homeassistant-custom-component==0.13.201 pycares<4.9
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.14"
+          python-version: ${{ matrix.python }}
       - name: Install Home Assistant's test kit and what its bluetooth integration needs
         run: |
-          pip install pytest-homeassistant-custom-component
+          echo "${{ matrix.kit }}" | xargs pip install
           python tests/check_imports.py --requirements > "$RUNNER_TEMP/requirements.txt"
           pip install -r "$RUNNER_TEMP/requirements.txt"
       - name: Set up in Home Assistant and synced
