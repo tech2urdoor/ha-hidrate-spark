@@ -9,7 +9,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from . import relay_webhook
+from . import overdue, relay_webhook
 from .const import DOMAIN
 from .coordinator import HidrateCoordinator
 
@@ -67,6 +67,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(coordinator.async_start())
+    entry.async_on_unload(overdue.async_start(hass, entry))
     entry.async_on_unload(entry.add_update_listener(_options_updated))
     relay_webhook.async_update(hass, entry)
     entry.async_on_unload(lambda: relay_webhook.async_remove(hass, entry))
@@ -86,3 +87,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # turn behind that session is turned away rather than run after the reload.
     await entry.runtime_data.async_close()
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    overdue.async_clear(hass, entry)

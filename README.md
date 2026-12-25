@@ -41,6 +41,11 @@ There's also a `Sync now` button and a `Last sync` sensor, whose `last_error` at
 what went wrong if a sync failed. Pressing `Sync now` puts the same reason on screen. Battery and
 charging show as unknown when the latest sync couldn't read them, never the value from an earlier one.
 
+A bottle that hasn't synced for a week gets a card under **Settings → System → Repairs**, saying which
+bottle and since when. Without it a bottle with a flat battery would look fine, because its sensors keep
+their last readings. The card goes after the next sync, whether that's here or through the
+[phone relay](docs/phone-relay.md). If you ignore the card, it stays ignored until then.
+
 A bottle with no sips may say so when it's asked, or say nothing at all, depending on its firmware.
 Once yours has said so, silence from it counts as a failed sync, because its sips may still be on it.
 

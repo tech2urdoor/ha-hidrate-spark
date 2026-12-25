@@ -50,3 +50,7 @@ SESSION_TIMEOUT_SECONDS = 240
 # range. The one bottle measured so far advertises about every 2 seconds, so 120 is plenty.
 DUE_CHECK_SECONDS = 60
 HEARD_WITHIN_SECONDS = 120
+# A bottle that hasn't synced for this long gets a card under Repairs. Checked often enough that the card is soon back
+# after a restart, and seldom enough that a bottle in range has had two tries at a sync before the first check.
+OVERDUE_AFTER_DAYS = 7
+OVERDUE_CHECK_SECONDS = 600

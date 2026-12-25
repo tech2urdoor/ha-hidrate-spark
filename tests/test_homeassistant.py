@@ -13,15 +13,22 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER, ConfigEntryState
+from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER, ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.translation import async_get_translations
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
+    async_fire_time_changed,
+)
 
 from custom_components.hidrate_spark import config_flow, coordinator, diagnostics, protocol
 from custom_components.hidrate_spark.const import CONF_WEBHOOK_ID, DEFAULTS, DOMAIN, DUE_CHECK_SECONDS
@@ -183,6 +190,152 @@ async def test_what_it_read_survives_a_reload(hass: HomeAssistant, bottle) -> No
     assert {key: state(hass, "sensor", key).state for key in before} == before
 
 
+# ---- the card for a bottle that has stopped syncing ----
+
+
+@pytest.fixture
+def later(hass: HomeAssistant, freezer):
+    """Moves the clock on, and lets whatever fell due in that time happen."""
+
+    async def move(**amount: float) -> None:
+        freezer.tick(timedelta(**amount))
+        async_fire_time_changed(hass)
+        await settle(hass)
+
+    return move
+
+
+def cards(hass: HomeAssistant) -> list[ir.IssueEntry]:
+    """This integration's part of Settings > System > Repairs, ignored cards included."""
+    return [issue for issue in ir.async_get(hass).issues.values() if issue.domain == DOMAIN and issue.active]
+
+
+async def words(hass: HomeAssistant, card: ir.IssueEntry) -> tuple[str, str]:
+    """The card's title and text, filled in as the page does it."""
+    found = await async_get_translations(hass, "en", "issues", [DOMAIN])
+    prefix = f"component.{DOMAIN}.issues.{card.translation_key}"
+    return tuple(found[f"{prefix}.{part}"].format(**card.translation_placeholders) for part in ("title", "description"))
+
+
+async def test_a_week_without_a_sync_gets_a_card_until_the_next_one(hass: HomeAssistant, bottle, later) -> None:
+    await add_bottle(hass)
+    await press(hass, "sync_now")
+    bottle.in_range = False
+    await later(days=6, hours=23)
+    assert cards(hass) == []
+    await later(hours=2)
+    (card,) = cards(hass)
+    assert (card.severity, card.is_fixable) == (ir.IssueSeverity.WARNING, False)
+    with pytest.raises(HomeAssistantError, match="failed to connect"):
+        await press(hass, "sync_now")
+    assert cards(hass) == [card]
+    bottle.in_range = True
+    await later(minutes=6)
+    assert cards(hass) == []
+
+
+async def test_the_card_says_which_bottle_and_since_when(hass: HomeAssistant, bottle, later, freezer) -> None:
+    freezer.move_to("2027-03-02 02:00:00+00:00")  # still the evening of the 1st where this Home Assistant is
+    entry = await add_bottle(hass)
+    await press(hass, "sync_now")
+    bottle.in_range = False
+    await later(days=8)
+    title, text = await words(hass, *cards(hass))
+    assert title == "Water Bottle hasn't synced for over a week"
+    assert "since 1 March 2027" in text
+    # Someone with two bottles goes by the names they gave them.
+    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    dr.async_get(hass).async_update_device(device.id, name_by_user="Gym bottle")
+    await later(minutes=11)
+    title, _ = await words(hass, *cards(hass))
+    assert title == "Gym bottle hasn't synced for over a week"
+
+
+async def test_each_bottle_has_a_card_of_its_own(hass: HomeAssistant, bottle, later) -> None:
+    await add_bottle(hass)
+    other = MockConfigEntry(domain=DOMAIN, data={"address": "12:34:56:78:9A:BC"}, options={"size_ml": 946},
+                            unique_id="12:34:56:78:9A:BC", title="Gym bottle")
+    other.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(other.entry_id)
+    bottle.in_range = False
+    await later(days=8)
+    assert {card.translation_placeholders["name"] for card in cards(hass)} == {"Water Bottle", "Gym bottle"}
+    bottle.in_range = True
+    await press(hass, "sync_now")
+    assert [card.translation_placeholders["name"] for card in cards(hass)] == ["Gym bottle"]
+
+
+async def test_a_bottle_that_never_synced_counts_from_when_it_was_added(hass: HomeAssistant, bottle, later) -> None:
+    bottle.in_range = False
+    await add_bottle(hass)
+    added = dt_util.now()
+    await later(days=6)
+    assert cards(hass) == []
+    await later(days=2)
+    _, text = await words(hass, *cards(hass))
+    assert f"since {added.day} {added:%B %Y}" in text
+
+
+async def test_a_sync_through_a_phone_counts(hass: HomeAssistant, bottle, later) -> None:
+    entry = await add_bottle(hass)
+    bottle.in_range = False
+    await later(days=8)
+    assert len(cards(hass)) == 1
+    await entry.runtime_data.async_relayed(protocol.Firmware.parse(b"90.11"), [], connected=True, battery=60)
+    assert cards(hass) == []
+    await later(days=6)
+    assert cards(hass) == []
+
+
+async def test_an_ignored_card_stays_ignored_until_the_bottle_syncs(hass: HomeAssistant, bottle, later) -> None:
+    entry = await add_bottle(hass)
+    await press(hass, "sync_now")
+    bottle.in_range = False
+    await later(days=8)
+    ir.async_ignore_issue(hass, DOMAIN, cards(hass)[0].issue_id, True)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await later(days=1)
+    assert [card.dismissed_version is not None for card in cards(hass)] == [True]
+    bottle.in_range = True
+    await press(hass, "sync_now")
+    bottle.in_range = False
+    await later(days=8)
+    assert [card.dismissed_version is not None for card in cards(hass)] == [False]
+
+
+@pytest.mark.parametrize(("in_range", "expected"), [(True, 0), (False, 1)])
+async def test_after_weeks_switched_off_the_bottle_gets_to_sync_first(
+    hass: HomeAssistant, bottle, later, in_range, expected
+) -> None:
+    """It was Home Assistant that stopped, so a bottle that's still there is never called out, even for a minute."""
+    entry = await add_bottle(hass)
+    await press(hass, "sync_now")
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    bottle.in_range = in_range
+    await later(days=20)
+    changes = async_capture_events(hass, ir.EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await later(minutes=2)
+    assert changes == []
+    await later(minutes=10)
+    assert (len(cards(hass)), len(changes)) == (expected, expected)
+
+
+@pytest.mark.parametrize("how", ["disabled", "removed"])
+async def test_a_bottle_given_up_on_takes_its_card_along(hass: HomeAssistant, bottle, later, how) -> None:
+    """Nothing syncs it any more, so nothing else would ever take the card away."""
+    entry = await add_bottle(hass)
+    bottle.in_range = False
+    await later(days=8)
+    assert len(cards(hass)) == 1
+    if how == "disabled":
+        await hass.config_entries.async_set_disabled_by(entry.entry_id, ConfigEntryDisabler.USER)
+    else:
+        await hass.config_entries.async_remove(entry.entry_id)
+    await later(days=1)
+    assert cards(hass) == []
+
+
 # ---- controls and settings ----
 
 
@@ -268,6 +421,27 @@ async def test_both_downloads(hass: HomeAssistant, bottle) -> None:
         assert (diag["bottle"]["firmware"], diag["bottle"]["battery"]) == ("90.11", 77)
         assert diag["bottle"]["last_sync_worked"] is True
         assert diag["bottle"]["says_when_empty"] is True or diag["sips"]["held"] == 1
+
+
+async def test_the_downloaded_file_with_a_card_showing(hass: HomeAssistant, bottle, hass_client) -> None:
+    """Home Assistant puts the card in the file too, after the integration has hidden what's private in its own part."""
+    assert await async_setup_component(hass, "diagnostics", {})
+    entry = await add_bottle(hass)
+    await press(hass, "sync_now")
+    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    dr.async_get(hass).async_update_device(device.id, name_by_user="Gym bottle")
+    # The clock stays put here: moving it on would sign the client out.
+    entry.runtime_data.last_sync -= timedelta(days=8)
+    bottle.in_range = False
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
+    await settle(hass)
+    assert [card.translation_placeholders["name"] for card in cards(hass)] == ["Gym bottle"]
+    reply = await (await hass_client()).get(f"/api/diagnostics/config_entry/{entry.entry_id}")
+    report = await reply.json()
+    assert report["data"]["bottle"]["battery"] == 77
+    assert len(report.get("issues", [1])) == 1  # Home Assistant 2025.6 and before leave cards out
+    assert_nothing_private(report, entry)
+    assert "Gym bottle" not in json.dumps(report)
 
 
 async def test_the_probe(hass: HomeAssistant, bottle) -> None:

@@ -109,5 +109,11 @@
         }
       }
     }
+  },
+  "issues": {
+    "not_synced": {
+      "title": "{name} hasn't synced for over a week",
+      "description": "There's been no sync since {since}, so any sips after that haven't reached Home Assistant.\n\nPut the bottle on its charger, near a Bluetooth adapter or proxy that Home Assistant uses. It should then sync by itself within a few minutes. If it doesn't, make sure the Hidrate app isn't running, then press **Sync now** on the bottle's device page to see why.\n\nThis goes away after the next sync. If you've put the bottle away, choose **Ignore**."
+    }
   }
 }
